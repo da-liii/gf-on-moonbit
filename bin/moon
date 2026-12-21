@@ -1,0 +1,3 @@
+#!/bin/sh
+# Wrapper to invoke the MoonBit CLI from ~/.moon without adding it to PATH.
+exec "$HOME/.moon/bin/moon" "$@"
