@@ -64,11 +64,12 @@ Goldfish Scheme 默认模式下整数运算会溢出（如 `(expt 2 100)` 得到
 
 ### 1.2 字符与字符串的 Unicode 设计
 
-参考 goldfish 的关键语义约束（R7RS char/string 语义的具体化）：
+本项目的 char/string 语义与 **Chez Scheme、chibi-scheme 对齐**，默认即按 Unicode 码点处理，**不采用** goldfish 的「string 按字节字符计数」模型（goldfish 的 `string-length`/`string-ref` 按字节字符计数，astral 字符展开为多个字节字符）。语义具体化为：
 
 - **char 层完整支持 Unicode 码点**：`#\x10F700` 等 astral 字符可直接构造，`char->integer` / `integer->char` / `char=?` 与 BMP 字符一致。
-- **string 层不默认 Unicode**：string 是字节字符序列，内容可能来自任意编码的外部数据，运行时不假设编码，因此 `string-length` / `string-ref` / `string->list` 一律按字节字符计数；astral 字符进入 string 时按其 UTF-8 编码展开为 4 个字节字符。这保证 O(1) 随机访问。
-- **文本端口同理**：`read-char` / `peek-char` 按字节字符读取，`write-char` 写入 astral 字符时按 UTF-8 编码写入全部字节。
+- **string 层按码点计数**：string 是 Unicode 字符序列（内部以 UTF-8 存储与读写外部数据），`string-length` 返回码点数、`string-ref`/`string-set!` 按码点索引访问、`string->list`/`list->string` 按码点拆装。例如 `(string-length "日本語")` => `3`，`(string-ref "Русский" 0)` => `#\Р`，与 chibi `tests/unicode-tests.scm`、`tests/r7rs-tests.scm` 的期望一致。
+- **文本端口同理**：`read-char` / `peek-char` 按码点读取，`write-char` 写入完整码点；文本端口的字节 I/O 经 UTF-8 编解码与 string 的码点语义衔接。二进制端口与 `bytevector` 仍按字节操作，与文本端口严格区分。
+- **与 MoonBit 的契合**：MoonBit 标准库 `String` 本身即按码点语义（`s.get_char(i)` 返回 `Char?`，迭代 `for c in s` 按码点），可直接承载本语义，无需额外的字节字符中间层。注意 MoonBit `String` 内部为 UTF-16，做 O(1) 随机访问时需按码点索引实现（必要时维护码点偏移或采用线性/分块索引），与 chibi 的 index/cursor 双层体系类似。
 
 ## 2. 参考代码结构速览
 
@@ -166,10 +167,10 @@ gf-on-moonbit/
 
 按自底向上的顺序推进，每一步都先有测试再合入：
 
-1. **数据类型与对象系统**：用 MoonBit 的 `pub(all) enum`/`struct` 表示 Scheme 对象（`SObj`）：fixnum、flonum、bignum、rational、complex、char、string（字节字符）、symbol、pair/list、vector、bytevector、record（R7RS record）、procedure（含 closure/c primitive/continuation）、promise、port、eof-object、`#<unspecified>` 等。moonbit-scheme 的 `LispExpr`/`Symbol` 是起步骨架；goldfish 的 `src/s7.h`/`s7_internal.h` 提供完整对象布局；chibi-scheme 的 `vm.c` 提供精确 GC 下的对象编码参考。**numeric tower 自始内置**：exact integer 用 MoonBit 标准库 `bigint`，据此实现 rational（分子/分母为 `bigint`）与 complex（实/虚部分别为 exact 或 inexact）；chibi `bignum.c` 仅作 rational/complex 算术与化简（GCD、通分、规范化）的算法参考，不再借用其定点溢出语义。
+1. **数据类型与对象系统**：用 MoonBit 的 `pub(all) enum`/`struct` 表示 Scheme 对象（`SObj`）：fixnum、flonum、bignum、rational、complex、char、string（Unicode 码点序列）、symbol、pair/list、vector、bytevector、record（R7RS record）、procedure（含 closure/c primitive/continuation）、promise、port、eof-object、`#<unspecified>` 等。moonbit-scheme 的 `LispExpr`/`Symbol` 是起步骨架；goldfish 的 `src/s7.h`/`s7_internal.h` 提供完整对象布局；chibi-scheme 的 `vm.c` 提供精确 GC 下的对象编码参考。**numeric tower 自始内置**：exact integer 用 MoonBit 标准库 `bigint`，据此实现 rational（分子/分母为 `bigint`）与 complex（实/虚部分别为 exact 或 inexact）；chibi `bignum.c` 仅作 rational/complex 算术与化简（GCD、通分、规范化）的算法参考，不再借用其定点溢出语义。
 2. **Reader**：`read` / datum 注释 `#;` / block comment / line comment / 字面量（number/char/string/symbol/boolean）/ quote quasiquote unquote / `.` 点对 / vector/bytevector 字面量。起步参考 moonbit-scheme `parser.mbt` 的 `Reader` 状态机；完整语义参考 chibi-scheme `eval.c` 的 reader 与 R7RS 规范第 6 章。
 3. **Evaluator**：`eval`、`apply`、尾调用优化、`call/cc`/continuation、`dynamic-wind`、异常（`with-exception-handler` / `raise` / `guard` / `error-object`）、`define`/`set!`/`lambda`/`let`/`let*`/`letrec`/`letrec*`/`named let`/`cond`/`case`/`when`/`unless`/`do`、卫生宏（`syntax-rules`，`define-syntax`/`let-syntax`/`letrec-syntax`）。起步参考 moonbit-scheme `eval.mbt`/`compiler.mbt`/`builtins.mbt` 的 compile-then-eval 流水线；VM/尾调用/call/cc 细节参考 chibi-scheme `vm.c`；卫生宏参考 chibi-scheme `eval.c` 与 R7RS 规范第 5 章。
-4. **Writer**：`write` / `write-shared` / `write-simple` / `display`，与 1.2 节字节字符/Unicode 语义一致。起步参考 moonbit-scheme `print.mbt`。
+4. **Writer**：`write` / `write-shared` / `write-simple` / `display`，与 1.2 节码点/Unicode 语义一致。起步参考 moonbit-scheme `print.mbt`。
 5. **模块系统**：`import`、`define-library`、`export`、库导出/导入、`cond-expand`。参考 chibi-scheme `eval.c` 的模块系统与 R7RS 规范第 6 章。
 6. **R7RS-small 库**：从 `(scheme base)` 开始逐个实现（清单见 1.1 节），每个库配套 `tests/` 一致性测试；可借鉴 chibi-scheme `tests/r7rs-tests.scm` 作为验收集。
 7. **REPL 与 CLI**：`-e CODE` 求值、REPL 交互、加载 `.scm` 文件、`--version`。用 MoonBit 实现 CLI 入口；CLI 结构参考 chibi-scheme `main.c`。
