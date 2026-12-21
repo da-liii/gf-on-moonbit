@@ -1,0 +1,7 @@
+// CLI executable package.
+
+// import {
+//   "gf/gf-on-moonbit/core"
+// }
+
+pkgtype(kind: "executable")

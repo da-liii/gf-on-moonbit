@@ -1,0 +1,6 @@
+// (scheme base) package.
+// Will depend on the language core once implementations land.
+
+// import {
+//   "gf/gf-on-moonbit/core"
+// }

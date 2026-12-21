@@ -1,0 +1,2 @@
+// core package: language core (object system, reader, evaluator, writer, runtime, macro, module system).
+// No external dependencies for now.
